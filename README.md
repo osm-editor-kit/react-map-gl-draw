@@ -27,7 +27,7 @@ This is a Bun-workspaces monorepo:
 bun install
 bun run dev      # preview app
 bun run test-run # package unit tests
-bun run check    # format, lint, type-check, tests, build, package exports
+bun run check    # build, type-check, lint and format with fixes, tests, package exports
 ```
 
 ## Try it in another app before it is published

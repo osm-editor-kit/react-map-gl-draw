@@ -21,23 +21,8 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      - name: Format
-        run: bun run format-check
-
-      - name: Lint
-        run: bun run lint
-
-      - name: Build package
-        run: bun run build
-
-      - name: Typecheck
-        run: bun run type-check
-
-      - name: Test
-        run: bun run test-run
-
-      - name: Check exports (publint, attw)
-        run: bun run check-exports
+      - name: Check (build, types, lint, format, tests, exports)
+        run: bun run check-ci
 
       - name: Build preview
         run: bun run --filter preview build
