@@ -46,7 +46,7 @@
     "prepublishOnly": "bun run build"
   },
   "dependencies": {
-    "@tanstack/react-hotkeys": "^0.12.1",
+    "@tanstack/react-hotkeys": "^1.0.0",
     "@types/geojson": "^7946.0.16",
     "zustand": "^5.0.0"
   },
