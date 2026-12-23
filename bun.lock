@@ -36,7 +36,7 @@
     },
     "packages/react-map-gl-draw": {
       "name": "@osm-editor-kit/react-map-gl-draw",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "dependencies": {
         "@tanstack/react-hotkeys": "^1.0.0",
         "@types/geojson": "^7946.0.16",
