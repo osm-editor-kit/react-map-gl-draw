@@ -24,8 +24,12 @@ reducer.ts      The interaction: (state, event, context) → state + optional co
 renderData.ts   (value, state) → one GeoJSON FeatureCollection for the layers
 controller.ts   A zustand vanilla store for the state, plus pointer bookkeeping
 history.ts      Undo and redo: steps as pure functions, kept in a second vanilla store
-useDraw.ts      Adapts <Map> event props to the reducer; exposes state and actions
+snap.ts         The nearest place on the map's own lines
+focus.ts        The corner being worked on, and where the loupe docks
+handlers.ts     Adapts <Map> event props to the reducer; commits and records changes
+useDraw.ts      The hooks: state, actions and mapProps
 DrawLayers.tsx  <Source>, <Layer>s, the move handle <Marker>, the keyboard listener
+DrawLoupe.tsx   The magnifier: a second small <Map>
 styles.ts       Default layer styles, fixed layer filters, merge with custom styles
 multi.ts        Split Multi* geometries into shapes and combine them again
 ```
@@ -49,8 +53,10 @@ shape being drawn, a drag in progress and a working copy of the shapes during th
 After a gesture ends, `preview` is cleared. An app that stores `value` in a URL or updates it
 through a mutation needs a moment before the new `value` arrives; the old shape would flash
 back. So the committed change is kept as `settling` together with the `value` it was based on.
-While the app's `value` still equals that base, the committed change is shown. As soon as
-`value` differs (the change arrived, or something else changed it), `value` wins. An app that
+While the app's `value` still equals that base, the committed change is shown. A second change
+can be committed before the first has arrived (quick clicks, a held undo key), so `settling`
+keeps every value the app may still pass through. As soon as `value` is none of them (the
+change arrived, or something else changed it), `value` wins. An app that
 never applies a change sees it revert after one second.
 
 ### Undo and redo
@@ -137,7 +143,7 @@ pattern is right for an app's data layers and we use it there.
 
 **What the package does instead.** On every pointer event it takes the shapes from `value`,
 converts their corners to screen pixels with `map.project()`, and measures pixel distances:
-corner, then midpoint, then the outline of the selected shape, then "inside the polygon". This
+the nearer of corner and midpoint, then the outline of the selected shape, then "inside the polygon". This
 is the pure function `hitTest(shapes, point, project, tolerance)` in `hitTest.ts`.
 
 **Why.** In order of weight:
@@ -169,7 +175,8 @@ render it as its own layer and hand only the shape being edited to this package.
 
 **What we give up.** Hit areas follow the geometry, not the rendered style: a line drawn 20 px
 wide is still grabbed within the tolerance of its centre line. Shapes are hit in list order
-(last on top), not in layer order.
+(last on top), not in layer order. Only the body of the selected shape is hit before polygons
+that lie on top of it, so it can still be dragged.
 
 **Where rendered-feature queries still belong.** For the app's own layers next to the
 drawing, and for the `snap` option. Snapping asks MapLibre for the basemap's lines near the
@@ -197,7 +204,10 @@ the release is also awaited on `window`.
 Dragging a whole line cannot start on the line (that inserts a corner), and a polygon does
 not move by its body unless `moveBy` says so: moving an area is rare and its surface is large. The handle is a react-map-gl
 `<Marker draggable>`: its dragging already works with mouse and touch and already keeps the
-map from panning. It is the only DOM element the package renders.
+map from panning. It is the only DOM element `<DrawLayers>` renders.
+
+MapLibre ends the drag of a marker only when the button is released over the map. For a release
+elsewhere, and for Escape, the drag is ended on our side and a new marker replaces the old one.
 
 ## Known gaps
 

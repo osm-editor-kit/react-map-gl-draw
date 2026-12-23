@@ -18,7 +18,7 @@ import {
   selectFeature,
   setTool,
 } from './reducer'
-import type { DrawFeature, DrawOptions, DrawShapeType, DrawTool } from './types'
+import type { DrawOptions, DrawShapeType, DrawTool } from './types'
 
 // Stands in where no `history` is given, so the hooks below are the same on every render.
 const noHistory = createDrawHistory()
@@ -124,7 +124,7 @@ export const useDraw = (controller: DrawController, drawOptions: DrawOptions) =>
      * Changes the shapes from outside the map, e.g. a delete button in a list, as one step of
      * the history. Calls `onChange` like a gesture does.
      */
-    replace: (next: DrawFeature[]) => replace(next),
+    replace,
 
     /** For `<DrawLayers draw={…}>`; not part of the public surface. */
     internal: { controller, value, appValue, options, enabled, selectedId, run },

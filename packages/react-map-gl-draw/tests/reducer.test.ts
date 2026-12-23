@@ -1,8 +1,10 @@
 import type { Position } from 'geojson'
 import { describe, expect, it } from 'vitest'
 import {
+  cancelGesture,
   currentFeatures,
   cursorFor,
+  deleteActiveVertex,
   deleteSelected,
   effectiveSelectedId,
   effectiveTool,
@@ -12,6 +14,7 @@ import {
   pointerLeave,
   pointerMove,
   pointerUp,
+  replaceFeatures,
   resolveOptions,
   setTool,
   type ReduceResult,
@@ -516,7 +519,7 @@ describe('cursor', () => {
 
 describe('settling', () => {
   const committed = [square('a', 50)]
-  const settling = { base: [square()], features: committed }
+  const settling = { bases: [[square()]], features: committed }
 
   it('shows the committed change while the app value is still the old one', () => {
     expect(currentFeatures({ settling }, [square()])).toBe(committed)
@@ -842,5 +845,167 @@ describe('createId', () => {
     s.click(400, 300)
     s.doubleClick(400, 400)
     expect(s.value.map((feature) => feature.id)).toEqual(['line-1', 'polygon-1'])
+  })
+})
+
+describe('an interrupted insert', () => {
+  it.each(['Escape', 'second finger'])('%s leaves no corner for Delete to hit', (by) => {
+    const s = surface([line()], { selectSingle: true })
+    s.down(150, 100)
+    s.move(150, 160)
+    if (by === 'Escape') s.key('Escape')
+    else s.apply(cancelGesture(s.state))
+    expect(s.state.activeVertex).toBeNull()
+    s.state = { ...s.state, selectedId: null }
+    s.apply(deleteActiveVertex(s.state, s.ctx()))
+    expect(s.commits).toEqual([])
+  })
+
+  it('keeps the touched corner when the drag of an existing corner is cancelled', () => {
+    const s = surface([line()], { selectSingle: true })
+    s.down(200, 100)
+    s.move(200, 160)
+    s.key('Escape')
+    expect(s.state.activeVertex).toEqual({ featureId: 'l', ring: 0, index: 1 })
+  })
+
+  it('takes the snap indicator away', () => {
+    const s = surface([line()], { selectSingle: true })
+    s.down(200, 100)
+    const input = { ...s.input(200, 160), snapped: 'line' as const }
+    s.apply(pointerMove(s.state, input, s.ctx()))
+    expect(s.state.snap).not.toBeNull()
+    s.apply(cancelGesture(s.state))
+    expect(s.state.snap).toBeNull()
+  })
+})
+
+describe('deleting while a line is continued', () => {
+  const cornersOf = (s: ReturnType<typeof surface>) =>
+    s.value[0]?.geometry.type === 'LineString' ? s.value[0].geometry.coordinates : []
+
+  it('ends the continuation when the line is deleted', () => {
+    const s = surface([line()], { selectSingle: true })
+    s.click(300, 100)
+    s.apply(deleteSelected(s.state, s.ctx()))
+    expect(s.value).toEqual([])
+    expect(s.state.draft).toBeNull()
+  })
+
+  it('ends the continuation when the app replaces the line', () => {
+    const s = surface([line()], { selectSingle: true })
+    s.click(300, 100)
+    s.apply(replaceFeatures(s.state, [], 'replace'))
+    expect(s.state.draft).toBeNull()
+  })
+
+  it('removes the clicked end corner with Delete', () => {
+    const s = surface([line()], { selectSingle: true })
+    s.click(300, 100)
+    s.key('Delete')
+    expect(s.state.draft).toBeNull()
+    expect(cornersOf(s)).toEqual([at(100, 100), at(200, 100)])
+  })
+
+  it('takes back the drawn corner first, and keeps the others', () => {
+    const s = surface([line()], { selectSingle: true })
+    s.click(300, 100)
+    s.click(400, 100)
+    s.click(500, 100)
+    s.apply(deleteActiveVertex(s.state, s.ctx()))
+    expect(s.commits).toEqual([])
+    s.key('Enter')
+    expect(cornersOf(s)).toEqual([at(100, 100), at(200, 100), at(300, 100), at(400, 100)])
+  })
+})
+
+describe('closing a line within the limits', () => {
+  it('does not close when no polygon is allowed', () => {
+    const s = surface([], { closeLines: true, limits: { polygon: 0 } })
+    s.tool('line')
+    s.click(100, 100)
+    s.click(200, 100)
+    s.click(200, 200)
+    s.click(100, 100)
+    s.key('Enter')
+    expect(s.value.map((feature) => feature.geometry.type)).toEqual(['LineString'])
+  })
+
+  it('keeps a freehand loop a line when no polygon is allowed', () => {
+    const s = surface([], { closeLines: true, limits: { polygon: 0 } })
+    s.tool('freehand')
+    s.down(100, 100)
+    s.move(200, 100)
+    s.move(200, 200)
+    s.move(100, 200)
+    s.move(102, 104)
+    s.up()
+    expect(s.value.map((feature) => feature.geometry.type)).toEqual(['LineString'])
+  })
+
+  it('does not mix types with singleType, but closes the only line', () => {
+    const other = { ...line(), id: 'other' }
+    const closeIt = (value: DrawFeature[]) => {
+      const s = surface(value, { closeLines: true, limits: { singleType: true } })
+      s.state = { ...s.state, selectedId: 'l' }
+      s.click(300, 100)
+      s.click(300, 300)
+      s.click(100, 100)
+      s.key('Enter')
+      return s.value.map((feature) => feature.geometry.type)
+    }
+    expect(closeIt([other, line()])).toEqual(['LineString', 'LineString'])
+    expect(closeIt([line()])).toEqual(['Polygon'])
+  })
+
+  it('leaves a line that only goes there and back a line', () => {
+    const s = surface([], { closeLines: true })
+    s.tool('line')
+    s.click(100, 100)
+    s.click(200, 100)
+    s.click(100, 100)
+    s.click(100, 100)
+    expect(s.value[0]?.geometry).toEqual({
+      type: 'LineString',
+      coordinates: [at(100, 100), at(200, 100), at(100, 100)],
+    })
+  })
+
+  it('stores no corner twice when the line was closed already', () => {
+    const closed = {
+      ...line(),
+      geometry: {
+        type: 'LineString',
+        coordinates: [at(100, 100), at(200, 100), at(200, 200), at(100, 100)],
+      },
+    } satisfies DrawFeature
+    const s = surface([closed], { closeLines: true, selectSingle: true })
+    s.click(100, 100)
+    s.click(100, 100)
+    expect(ringOf(s.value[0])).toHaveLength(4)
+  })
+})
+
+describe('shapes on top of the selected polygon', () => {
+  const pointOnTop = {
+    type: 'Feature',
+    id: 'p',
+    properties: {},
+    geometry: { type: 'Point', coordinates: at(170, 130) },
+  } satisfies DrawFeature
+
+  it('selects and drags a point inside it', () => {
+    const s = surface([square(), pointOnTop])
+    s.state = { ...s.state, selectedId: 'a' }
+    s.drag([170, 130], [180, 140])
+    expect(s.commits).toEqual([{ reason: 'edit', featureId: 'p' }])
+    expect(s.selectedId()).toBe('p')
+  })
+
+  it('still drags the selected polygon under another one', () => {
+    const s = surface([square(), square('top')], { moveBy: { polygon: 'body' } })
+    s.state = { ...s.state, selectedId: 'a' }
+    s.drag([170, 130], [190, 150])
+    expect(s.commits).toEqual([{ reason: 'edit', featureId: 'a' }])
   })
 })

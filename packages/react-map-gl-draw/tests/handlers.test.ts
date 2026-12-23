@@ -580,3 +580,161 @@ describe('undo and redo', () => {
     expect(a.changes.map((meta) => meta.reason)).toEqual(['add', 'edit'])
   })
 })
+
+describe('changes in quick succession', () => {
+  /** A map that takes its time to show a change, as `<DrawLayers>` reports it. */
+  const slowMap = (a: ReturnType<typeof app>) => {
+    let done: (() => void) | null = null
+    a.controller.setWhenShown((next) => {
+      done = next
+    })
+    return () => done?.()
+  }
+  const click = (a: ReturnType<typeof app>, x: number, y: number) => {
+    a.handlers().onMouseDown(a.event(x, y))
+    a.handlers().onMouseUp(a.event(x, y))
+    vi.advanceTimersByTime(100)
+  }
+
+  it('keeps every shape while the app is still catching up', () => {
+    const a = app([], { keepTool: true })
+    const show = slowMap(a)
+    a.controller.store.setState({ tool: 'point' })
+    click(a, 100, 100)
+    click(a, 200, 100)
+    click(a, 300, 100)
+    expect(a.shown()).toHaveLength(3)
+    show()
+    expect(a.value).toHaveLength(3)
+  })
+
+  it('takes every undo of a held key', () => {
+    const history = createDrawHistory()
+    const a = app([], { keepTool: true, history })
+    a.controller.store.setState({ tool: 'point' })
+    for (const x of [100, 200, 300, 400, 500]) a.click(x, 100)
+    expect(a.value).toHaveLength(5)
+    const show = slowMap(a)
+    for (let step = 0; step < 4; step++) a.draw().undo()
+    show()
+    expect(a.value).toHaveLength(1)
+  })
+
+  it('also when the app stores the shapes under ids of its own', () => {
+    const a = app([], { keepTool: true })
+    const show = slowMap(a)
+    a.controller.store.setState({ tool: 'point' })
+    click(a, 100, 100)
+    click(a, 200, 100)
+    a.value = a.value.map((feature, index) => ({ ...feature, id: `part-${index}` }))
+    click(a, 300, 100)
+    show()
+    expect(a.value).toHaveLength(3)
+  })
+})
+
+describe('snapping while the style loads', () => {
+  it('places the corner without a snap', () => {
+    const a = app([], { emptyTool: 'line', snap: { source: 'basemap' } })
+    const event = (x: number, y: number) => {
+      const result = a.event(x, y)
+      return { ...result, target: { ...map, getStyle: () => undefined } }
+    }
+    expect(() => a.handlers().onMouseDown(event(100, 298))).not.toThrow()
+    a.handlers().onMouseUp(event(100, 298))
+    expect(a.controller.store.getState().draft?.coordinates).toEqual([at(100, 298)])
+  })
+})
+
+describe('undo and the properties of the app', () => {
+  it('keeps a property the app changed on its own', () => {
+    const a = app([square], { selectSingle: true, history: createDrawHistory() })
+    const drag = (from: [number, number], to: [number, number]) => {
+      a.handlers().onMouseDown(a.event(...from))
+      a.handlers().onMouseMove(a.event(...to))
+      a.handlers().onMouseUp(a.event(...to))
+      vi.advanceTimersByTime(1500)
+    }
+    drag([200, 200], [260, 260])
+    a.value = a.value.map((feature) => ({ ...feature, properties: { name: 'Park' } }))
+    drag([100, 100], [60, 60])
+    a.draw().undo()
+    a.draw().undo()
+    expect(a.value).toEqual([{ ...square, properties: { name: 'Park' } }])
+    a.draw().redo()
+    expect(a.value[0]?.properties).toEqual({ name: 'Park' })
+  })
+
+  it('takes back a property change made through replace()', () => {
+    const a = app([square], { history: createDrawHistory() })
+    a.draw().replace([{ ...square, properties: { name: 'Park' } }])
+    a.draw().undo()
+    expect(a.value).toEqual([square])
+  })
+
+  it('takes back a replace() even when the app added a key of its own since', () => {
+    const a = app([square], { history: createDrawHistory() })
+    a.draw().replace([{ ...square, properties: { name: 'Park' } }])
+    a.value = a.value.map((feature) => ({
+      ...feature,
+      properties: { ...feature.properties, updatedAt: 1 },
+    }))
+    a.draw().undo()
+    expect(a.value).toEqual([{ ...square, properties: { updatedAt: 1 } }])
+  })
+
+  it('does not mix up shapes that the app numbers by position', () => {
+    const numbered = (names: string[]) =>
+      names.map((name, index) => ({
+        type: 'Feature' as const,
+        id: `part-${index}`,
+        properties: { name },
+        geometry: { type: 'Point' as const, coordinates: at(name.charCodeAt(0), 100) },
+      }))
+    const a = app(numbered(['a', 'b', 'c']), { history: createDrawHistory() })
+    a.draw().replace(a.value.slice(1))
+    a.value = numbered(['b', 'c'])
+    a.draw().undo()
+    expect(a.value.map((feature) => feature.properties?.name)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('the app after it has caught up', () => {
+  it('shows and keeps its own change right away', () => {
+    const history = createDrawHistory()
+    const a = app([square], { selectSingle: true, history }, { applyChanges: false })
+    const values = [a.value]
+    const step = (change: () => void) => {
+      change()
+      values.push(a.shown())
+    }
+    const drag = (from: [number, number], to: [number, number]) => () => {
+      a.handlers().onMouseDown(a.event(...from))
+      a.handlers().onMouseMove(a.event(...to))
+      a.handlers().onMouseUp(a.event(...to))
+    }
+    step(drag([200, 200], [260, 260]))
+    step(drag([100, 100], [60, 60]))
+    step(() => a.draw().undo())
+    step(() => a.draw().undo())
+    step(() => a.draw().redo())
+    // The app applies one change after the other; every render lets the store catch up.
+    for (const value of values.slice(1)) {
+      a.value = value
+      a.handlers().onMouseMove(a.event(700, 700))
+    }
+    a.value = a.value.map((feature) => ({ ...feature, properties: { name: 'Neu' } }))
+    expect(a.shown()).toEqual(a.value)
+  })
+
+  it('still gives up after a second when it stops halfway', () => {
+    const a = app([], { keepTool: true }, { applyChanges: false })
+    a.draw().replace([square])
+    a.draw().replace([])
+    a.value = [square]
+    a.handlers().onMouseMove(a.event(700, 700))
+    expect(a.shown()).toEqual([])
+    vi.advanceTimersByTime(1500)
+    expect(a.shown()).toEqual([square])
+  })
+})

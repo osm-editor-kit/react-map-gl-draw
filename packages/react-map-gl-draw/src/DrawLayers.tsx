@@ -1,5 +1,5 @@
 import { useHotkey } from '@tanstack/react-hotkeys'
-import { useEffect, useEffectEvent, useMemo, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
 import {
   Layer,
   Marker,
@@ -10,13 +10,14 @@ import {
 } from 'react-map-gl/maplibre'
 import { useStore } from 'zustand'
 import {
+  cancelGesture,
+  catchUp,
   closeTargetOf,
   handleDrag,
   handleDragStart,
   keyDown,
   movesByBody,
   pointerUp,
-  sameFeatures,
 } from './reducer'
 import { buildRenderData, moveHandleAnchor } from './renderData'
 import { resolveSlotStyle, slotFilters, slotOrder, slotTypes, type DrawStyles } from './styles'
@@ -124,12 +125,35 @@ export const DrawLayers = ({
     ],
   )
 
+  // MapLibre ends the drag of a marker only when the button is released over the map. Where a
+  // drag ends in another way, a new marker takes over; the old one would follow the pointer.
+  const [handleVersion, setHandleVersion] = useState(0)
+  const releaseHandle = () => {
+    controller.pointer.stopListeningForRelease()
+    run((state, ctx) =>
+      pointerUp(state, { time: Date.now(), point: null, pointerType: 'mouse' }, ctx),
+    )
+  }
+  const listenForHandleRelease = () =>
+    controller.pointer.listenForRelease(
+      () => {
+        releaseHandle()
+        setHandleVersion((version) => version + 1)
+      },
+      () => {
+        controller.pointer.stopListeningForRelease()
+        run(cancelGesture)
+        setHandleVersion((version) => version + 1)
+      },
+    )
+
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!enabled || !keyboard || event.defaultPrevented || isTyping(event.target)) return
     // Cmd+Backspace and friends belong to the browser; a key during IME composition to the IME.
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
     // A held Backspace steps back through the corners being drawn, and stops there.
     if (event.repeat && store.getState().draft === null) return
+    const draggedHandle = store.getState().gesture?.kind === 'handle'
     let handled = false
     run((state, ctx) => {
       const result = keyDown(state, event.key, ctx)
@@ -137,6 +161,10 @@ export const DrawLayers = ({
       return result
     })
     if (handled) event.preventDefault()
+    if (handled && draggedHandle) {
+      controller.pointer.stopListeningForRelease()
+      setHandleVersion((version) => version + 1)
+    }
   })
 
   // Typing keeps its own undo. Without a step left the keys are still taken: the browser
@@ -160,9 +188,8 @@ export const DrawLayers = ({
   useEffect(
     function endSettlingWhenValueArrives() {
       const state = store.getState()
-      if (state.settling && !sameFeatures(state.settling.base, appValue)) {
-        store.setState({ ...state, settling: null }, true)
-      }
+      const settling = catchUp(state.settling, appValue)
+      if (settling !== state.settling) store.setState({ ...state, settling }, true)
     },
     [store, appValue],
   )
@@ -233,25 +260,34 @@ export const DrawLayers = ({
       })}
       {showMoveHandle && (
         <Marker
+          // react-map-gl reads `anchor` only when it creates the marker.
+          key={`${anchor.placement}-${handleVersion}`}
           longitude={anchor.longitude}
           latitude={anchor.latitude}
           // Above a corner the handle keeps its distance; inside a polygon it sits on the spot.
           anchor={anchor.placement === 'above' ? 'bottom' : 'center'}
           offset={anchor.placement === 'above' ? [0, -14] : [0, 0]}
           draggable
-          onDragStart={(event: MarkerDragEvent) =>
+          onDragStart={(event: MarkerDragEvent) => {
+            // Not the position of the event: that one already has the first step of the drag.
+            // It only tells which copy of the world MapLibre shows the marker in.
+            const world = 360 * Math.round((event.lngLat.lng - anchor.longitude) / 360)
             run((state) =>
-              handleDragStart(state, selected.id, [event.lngLat.lng, event.lngLat.lat]),
+              handleDragStart(state, selected.id, [anchor.longitude + world, anchor.latitude]),
             )
-          }
-          onDrag={(event: MarkerDragEvent) =>
+            listenForHandleRelease()
+          }}
+          onDrag={(event: MarkerDragEvent) => {
+            // Cancelled on our side, e.g. by a second finger; MapLibre keeps on dragging.
+            if (store.getState().gesture?.kind !== 'handle') {
+              setHandleVersion((version) => version + 1)
+              return
+            }
             run((state, ctx) => handleDrag(state, [event.lngLat.lng, event.lngLat.lat], ctx))
-          }
-          onDragEnd={() =>
-            run((state, ctx) =>
-              pointerUp(state, { time: Date.now(), point: null, pointerType: 'mouse' }, ctx),
-            )
-          }
+            // Keeps a release outside the map tied to this render's `onChange`.
+            if (controller.pointer.isListeningForRelease()) listenForHandleRelease()
+          }}
+          onDragEnd={releaseHandle}
         >
           {moveHandle ?? <DefaultMoveHandle />}
         </Marker>

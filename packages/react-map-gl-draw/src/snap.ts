@@ -1,5 +1,5 @@
 import type { Geometry, Position } from 'geojson'
-import { distance, distanceToSegment } from './geometry'
+import { distance, distanceToSegment, interpolate } from './geometry'
 import type { Project, ScreenPoint } from './types'
 
 const linesOf = (geometry: Geometry): Position[][] => {
@@ -91,10 +91,7 @@ export const snapToLines = (
       const { distance: toSegment, t } = distanceToSegment(point, at, nextAt)
       if (toSegment <= radius && (!onSegment || toSegment < onSegment.distance)) {
         onSegment = {
-          position: [
-            (position[0] ?? 0) + ((next[0] ?? 0) - (position[0] ?? 0)) * t,
-            (position[1] ?? 0) + ((next[1] ?? 0) - (position[1] ?? 0)) * t,
-          ],
+          position: interpolate(position, next, t),
           distance: toSegment,
         }
       }

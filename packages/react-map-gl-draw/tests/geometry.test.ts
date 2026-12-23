@@ -278,6 +278,26 @@ describe('render data', () => {
 })
 
 describe('move handle position', () => {
+  it('sits in the middle of a polygon of a few metres', () => {
+    const [lng, lat, size] = [13.4, 52.52, 0.00009]
+    const small = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [lng, lat],
+          [lng + size, lat],
+          [lng + size, lat + size],
+          [lng, lat + size],
+          [lng, lat],
+        ],
+      ],
+    } satisfies DrawGeometry
+    const anchor = moveHandleAnchor(feature('a', small))
+    expect(anchor?.placement).toBe('inside')
+    expect(anchor?.longitude).toBeCloseTo(lng + size / 2, 9)
+    expect(anchor?.latitude).toBeCloseTo(lat + size / 2, 9)
+  })
+
   it('sits on the centroid of a convex polygon', () => {
     const square = {
       type: 'Polygon',

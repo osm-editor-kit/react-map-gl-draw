@@ -54,4 +54,10 @@ corners can be grabbed with a finger.
   corners. It could fall back to sitting above the shape.
 - A stale `activeVertex` after the app replaced a geometry points at whatever corner now has
   that index.
+- A drag that is released outside the map is committed on the `value` of the last pointer move.
+  A change the app receives between that move and the release is overwritten.
+- Midpoint handles are averaged in degrees. On lines of several hundred kilometres they float a
+  few pixels off the line, because the map draws it straight in Web Mercator.
+- In development, Strict Mode runs effects twice, which resets a tool that was armed in the same
+  click that first renders `<DrawLayers>`. Arm it with `createDrawController({ tool })` instead.
 - Snapping and junction detection get less exact at low zoom, where tiles simplify streets.

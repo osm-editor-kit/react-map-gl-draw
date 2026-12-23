@@ -204,6 +204,13 @@ export const distanceToSegment = (p: ScreenPoint, a: ScreenPoint, b: ScreenPoint
   return { distance: Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)), t }
 }
 
+/** The position at the share `t` (0…1) of the way from `a` to `b`. */
+export const interpolate = (a: Position, b: Position, t: number) =>
+  [
+    (a[0] ?? 0) + ((b[0] ?? 0) - (a[0] ?? 0)) * t,
+    (a[1] ?? 0) + ((b[1] ?? 0) - (a[1] ?? 0)) * t,
+  ] satisfies Position
+
 export const pointInRing = (p: ScreenPoint, ring: ScreenPoint[]) => {
   let inside = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -266,7 +273,13 @@ const toXY = (position: Position) => ({ x: position[0] ?? 0, y: position[1] ?? 0
  */
 export const interiorPointOf = (geometry: DrawGeometry) => {
   if (geometry.type !== 'Polygon') return null
-  const rings = ringsOf(geometry)
+  const absolute = ringsOf(geometry)
+  // Relative to a corner of the shape. The area of a small building is so much smaller than
+  // the product of two full coordinates that it would drown in rounding errors.
+  const origin = toXY(absolute[0]?.[0] ?? [])
+  const rings = absolute.map((ring) =>
+    ring.map(toXY).map(({ x, y }): Position => [x - origin.x, y - origin.y]),
+  )
   const outer = rings[0]
   const area2 = outer ? signedArea2(outer) : 0
   if (!outer || area2 === 0) return null
@@ -287,7 +300,7 @@ export const interiorPointOf = (geometry: DrawGeometry) => {
     outerXY !== undefined &&
     pointInRing(centroid, outerXY) &&
     !holesXY.some((hole) => pointInRing(centroid, hole))
-  if (inside) return [centroid.x, centroid.y] satisfies Position
+  if (inside) return [origin.x + centroid.x, origin.y + centroid.y] satisfies Position
 
   // Where the horizontal line through the centroid crosses the rings; between an odd and the
   // next even crossing it runs inside the polygon.
@@ -308,7 +321,8 @@ export const interiorPointOf = (geometry: DrawGeometry) => {
     const to = crossings[i + 1] ?? 0
     if (!widest || to - from > widest.to - widest.from) widest = { from, to }
   }
-  return widest ? ([(widest.from + widest.to) / 2, centroid.y] satisfies Position) : null
+  if (!widest) return null
+  return [origin.x + (widest.from + widest.to) / 2, origin.y + centroid.y] satisfies Position
 }
 
 /** The northernmost corner; on a north-up map it is the one nearest the top of the screen. */

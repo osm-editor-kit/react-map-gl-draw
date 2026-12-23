@@ -41,6 +41,47 @@ export const canUndoHistory = (history: DrawHistoryState, target: HistoryTarget)
 export const canRedoHistory = (history: DrawHistoryState, target: HistoryTarget) =>
   history.future.length > 0 && isCurrent(history, target)
 
+/**
+ * The steps with the properties the app shows now. An app may change properties without
+ * telling the history (a name typed into a form), and a step must not bring the old ones back.
+ */
+const withCurrentProperties = (
+  history: DrawHistoryState,
+  value: DrawFeature[],
+): DrawHistoryState => {
+  const { present } = history
+  if (!present) return history
+  // By position: the steps are current, so these are the same shapes in the same order, while
+  // the app may have given them new ids. Only the keys the app changed are carried over, so a
+  // change of other keys that the history knows about can still be undone.
+  const changes = new Map<string, [key: string, value: unknown][]>()
+  for (const [index, { id, properties }] of present.entries()) {
+    const before = properties ?? {}
+    const now = value[index]?.properties ?? {}
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(now)])]
+    const changed = keys.filter((key) => JSON.stringify(before[key]) !== JSON.stringify(now[key]))
+    if (changed.length > 0)
+      changes.set(
+        id,
+        changed.map((key) => [key, now[key]]),
+      )
+  }
+  if (changes.size === 0) return history
+
+  const update = (step: DrawFeature[]) =>
+    step.map((feature) => {
+      const changed = changes.get(feature.id)
+      if (!changed) return feature
+      const properties = Object.fromEntries(
+        Object.entries({ ...feature.properties, ...Object.fromEntries(changed) }).filter(
+          ([, entry]) => entry !== undefined,
+        ),
+      )
+      return { ...feature, properties }
+    })
+  return { ...history, past: history.past.map(update), future: history.future.map(update) }
+}
+
 /** One finished change: `before` becomes a step to go back to. Stale steps are dropped. */
 export const recordChange = (
   history: DrawHistoryState,
@@ -48,7 +89,10 @@ export const recordChange = (
   after: DrawFeature[],
   limit: number,
 ): DrawHistoryState => ({
-  past: [...(isCurrent(history, before) ? history.past : []), before.value].slice(-limit),
+  past: [
+    ...(isCurrent(history, before) ? withCurrentProperties(history, before.value).past : []),
+    before.value,
+  ].slice(-limit),
   present: after,
   future: [],
   key: before.key,
@@ -56,9 +100,11 @@ export const recordChange = (
 
 export type HistoryStep = { history: DrawHistoryState; features: DrawFeature[] }
 
-export const undoStep = (history: DrawHistoryState, target: HistoryTarget): HistoryStep | null => {
+export const undoStep = (recorded: DrawHistoryState, target: HistoryTarget): HistoryStep | null => {
+  if (!isCurrent(recorded, target)) return null
+  const history = withCurrentProperties(recorded, target.value)
   const previous = history.past.at(-1)
-  if (!previous || !isCurrent(history, target)) return null
+  if (!previous) return null
   return {
     history: {
       ...history,
@@ -70,9 +116,11 @@ export const undoStep = (history: DrawHistoryState, target: HistoryTarget): Hist
   }
 }
 
-export const redoStep = (history: DrawHistoryState, target: HistoryTarget): HistoryStep | null => {
+export const redoStep = (recorded: DrawHistoryState, target: HistoryTarget): HistoryStep | null => {
+  if (!isCurrent(recorded, target)) return null
+  const history = withCurrentProperties(recorded, target.value)
   const [next, ...future] = history.future
-  if (!next || !isCurrent(history, target)) return null
+  if (!next) return null
   return {
     history: { ...history, past: [...history.past, target.value], present: next, future },
     features: next,

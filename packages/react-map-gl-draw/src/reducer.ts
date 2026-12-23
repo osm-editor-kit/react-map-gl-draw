@@ -13,6 +13,7 @@ import {
   updateFeature,
   shapeTypeOf,
 } from './geometry'
+import { sameGeometries } from './history'
 import { hitTest, hitTestDraft } from './hitTest'
 import { canAddShape, canDeleteShape, shapeTypeOfTool } from './limits'
 import type {
@@ -97,7 +98,7 @@ export const initialDrawState: DrawState = {
 
 // A press that moves less than this is a click, not a drag.
 const DRAG_THRESHOLD = { mouse: 3, touch: 8 }
-const DOUBLE_TAP_MS = 350
+export const DOUBLE_TAP_MS = 350
 const DOUBLE_TAP_DISTANCE = { mouse: 8, touch: 24 }
 const FREEHAND_STEP_PX = 4
 const FREEHAND_SIMPLIFY_PX = 1.5
@@ -116,11 +117,47 @@ export const sameFeatures = (a: DrawFeature[], b: DrawFeature[]) =>
   a === b || JSON.stringify(a) === JSON.stringify(b)
 
 /**
- * The shapes to work with: the last committed change while the app's `value` still equals
- * what it was at that commit, otherwise `value`.
+ * Where the app's `value` is on its way to the last committed change, as an index into
+ * `bases`; -1 once it has arrived or changed to something else. Changes the app has applied
+ * are compared by geometry, because it may have given the shapes new ids or properties.
  */
-export const currentFeatures = (state: Pick<DrawState, 'settling'>, value: DrawFeature[]) =>
-  state.settling && sameFeatures(state.settling.base, value) ? state.settling.features : value
+const settlingIndex = ({ bases }: NonNullable<DrawState['settling']>, value: DrawFeature[]) =>
+  bases.findIndex((base, index) =>
+    index === 0 ? sameFeatures(base, value) : sameGeometries(base, value),
+  )
+
+const isSettling = (settling: DrawState['settling'], value: DrawFeature[]) =>
+  settling !== null && settlingIndex(settling, value) !== -1
+
+/**
+ * The shapes to work with: the last committed change while the app's `value` has not caught
+ * up with it, otherwise `value`.
+ */
+export const currentFeatures = ({ settling }: Pick<DrawState, 'settling'>, value: DrawFeature[]) =>
+  settling && isSettling(settling, value) ? settling.features : value
+
+/**
+ * `settling` after the app has shown `value`: without the values it has passed, so they are
+ * not mistaken for a step on the way when the app returns to one of them later.
+ */
+export const catchUp = (settling: DrawState['settling'], value: DrawFeature[]) => {
+  if (!settling) return null
+  const index = settlingIndex(settling, value)
+  if (index === -1) return null
+  if (index === 0) return settling
+  return { ...settling, bases: [value, ...settling.bases.slice(index + 1)] }
+}
+
+/** The `settling` for a new commit while the one before may still be on its way to the app. */
+export const settleOn = (
+  before: DrawState['settling'],
+  value: DrawFeature[],
+  features: DrawFeature[],
+) => {
+  const index = before ? settlingIndex(before, value) : -1
+  const waiting = before && index !== -1 ? [...before.bases.slice(index + 1), before.features] : []
+  return { bases: [value, ...waiting], features } satisfies DrawState['settling']
+}
 
 /** A stored id that no longer exists counts as no selection. */
 export const effectiveSelectedId = (
@@ -191,6 +228,7 @@ const addFeature = (
       gesture: null,
       preview: null,
       hover: null,
+      snap: null,
       lastTap,
     },
     commit: {
@@ -200,15 +238,31 @@ const addFeature = (
   }
 }
 
+const withoutRepeats = (positions: Position[]) =>
+  positions.filter((position, index) => !samePosition(position, positions[index - 1]))
+
+/** The corners of a ring, without the first one repeated at the end. */
+const withoutClosing = (positions: Position[]) => {
+  let end = positions.length
+  while (end > 1 && samePosition(positions[end - 1], positions[0])) end--
+  return positions.slice(0, end)
+}
+
+/** A ring needs three different corners; a line that only goes there and back has two. */
+const canClose = (positions: Position[]) => withoutClosing(withoutRepeats(positions)).length >= 3
+
+/** `drawn` starts with the end corner the line is continued from. */
+const extendLine = (existing: Position[], drawn: Position[], end: 'start' | 'end') =>
+  end === 'end' ? [...existing, ...drawn.slice(1)] : [...drawn.slice(1).toReversed(), ...existing]
+
 const minCorners = (type: 'line' | 'polygon' | 'freehand') => (type === 'polygon' ? 3 : 2)
 
 /** Turns the draft into a shape. Stays in the draft when it has too few corners. */
 export const finishDraft = (state: DrawState, ctx: ReduceContext): ReduceResult => {
   const draft = state.draft
   if (!draft) return { state }
-  const coordinates = draft.coordinates.filter(
-    (position, index, all) => !samePosition(position, all[index - 1]),
-  )
+  const drawn = withoutRepeats(draft.coordinates)
+  const coordinates = draft.type === 'polygon' ? withoutClosing(drawn) : drawn
   if (coordinates.length < minCorners(draft.type)) return { state }
   if (draft.extend) return finishExtension(state, draft.extend, coordinates, ctx)
   const type = draft.type === 'polygon' ? 'polygon' : 'line'
@@ -233,12 +287,15 @@ export const closeTargetOf = (
   options: ResolvedOptions,
 ) => {
   if (!options.closeLines || draft?.type !== 'line') return null
-  if (!draft.extend) return draft.coordinates.length >= 3 ? (draft.coordinates[0] ?? null) : null
+  // A continued line turns into the polygon, so it does not count against the limits itself.
+  const others = value.filter((feature) => feature.id !== draft.extend?.featureId)
+  if (!canAddShape(others, options.limits, 'polygon')) return null
+  if (!draft.extend) return canClose(draft.coordinates) ? (draft.coordinates[0] ?? null) : null
   const { featureId, end } = draft.extend
   const line = value.find((feature) => feature.id === featureId)
   if (line?.geometry.type !== 'LineString') return null
   const existing = line.geometry.coordinates
-  if (existing.length + draft.coordinates.length - 1 < 3) return null
+  if (!canClose(extendLine(existing, draft.coordinates, end))) return null
   return (end === 'end' ? existing[0] : existing.at(-1)) ?? null
 }
 
@@ -259,10 +316,9 @@ const closeAsPolygon = (state: DrawState, ctx: ReduceContext): ReduceResult => {
   const draft = state.draft
   if (!draft) return { state }
   const done = { ...state, draft: null, gesture: null, preview: null, hover: null, lastTap: null }
-  const drawn = draft.coordinates.filter(
-    (position, index, all) => !samePosition(position, all[index - 1]),
-  )
-  const ringOf = (corners: Position[]): DrawGeometry => {
+  const drawn = withoutRepeats(draft.coordinates)
+  const ringOf = (positions: Position[]): DrawGeometry => {
+    const corners = withoutClosing(positions)
     const first = corners[0]
     return rewindPolygon({ type: 'Polygon', coordinates: [first ? [...corners, first] : corners] })
   }
@@ -271,9 +327,7 @@ const closeAsPolygon = (state: DrawState, ctx: ReduceContext): ReduceResult => {
   const { featureId, end } = draft.extend
   const line = ctx.value.find((feature) => feature.id === featureId)
   if (line?.geometry.type !== 'LineString') return { state: done }
-  const existing = line.geometry.coordinates
-  const added = drawn.slice(1)
-  const corners = end === 'end' ? [...existing, ...added] : [...added.toReversed(), ...existing]
+  const corners = extendLine(line.geometry.coordinates, drawn, end)
   return {
     state: { ...done, selectedId: line.id, activeVertex: null },
     commit: {
@@ -293,11 +347,7 @@ const finishExtension = (
   const done = { ...state, draft: null, gesture: null, preview: null, hover: null, lastTap: null }
   const line = ctx.value.find((feature) => feature.id === extend.featureId)
   if (line?.geometry.type !== 'LineString') return { state: done }
-  // The first coordinate is the end corner the extension started from.
-  const added = coordinates.slice(1)
-  const existing = line.geometry.coordinates
-  const extended =
-    extend.end === 'end' ? [...existing, ...added] : [...added.toReversed(), ...existing]
+  const extended = extendLine(line.geometry.coordinates, coordinates, extend.end)
   return {
     state: { ...done, selectedId: line.id, activeVertex: null },
     commit: {
@@ -355,16 +405,30 @@ export const replaceFeatures = (
     activeVertex: null,
     preview: null,
     hover: null,
+    // A continued line that is gone leaves nothing to add the new corners to.
+    draft:
+      state.draft?.extend &&
+      !features.some((feature) => feature.id === state.draft?.extend?.featureId)
+        ? null
+        : state.draft,
   },
   commit: { features, meta: { reason } },
 })
 
 export const cancelDraft = (state: DrawState): ReduceResult => ({
-  state: state.draft ? { ...state, draft: null, gesture: null, hover: null } : state,
+  state: state.draft ? { ...state, draft: null, gesture: null, hover: null, snap: null } : state,
 })
 
 export const setTool = (state: DrawState, tool: DrawTool): ReduceResult => ({
-  state: { ...state, tool, draft: null, gesture: null, preview: null, activeVertex: null },
+  state: {
+    ...state,
+    tool,
+    draft: null,
+    gesture: null,
+    preview: null,
+    activeVertex: null,
+    snap: null,
+  },
 })
 
 export const selectFeature = (state: DrawState, featureId: string | null): ReduceResult => ({
@@ -374,11 +438,20 @@ export const selectFeature = (state: DrawState, featureId: string | null): Reduc
       : { ...state, selectedId: featureId, activeVertex: null },
 })
 
+/** The draft after its line was changed or deleted: a continuation has lost its start. */
+const draftAfterDelete = ({ draft }: DrawState) => (draft?.extend ? null : draft)
+
 export const deleteSelected = (state: DrawState, ctx: ReduceContext): ReduceResult => {
   const selectedId = effectiveSelectedId(state, ctx.value, ctx.options)
   if (selectedId === null || !canDeleteShape(ctx.value, ctx.options.limits)) return { state }
   return {
-    state: { ...state, selectedId: null, activeVertex: null, hover: null },
+    state: {
+      ...state,
+      selectedId: null,
+      activeVertex: null,
+      hover: null,
+      draft: draftAfterDelete(state),
+    },
     commit: {
       features: ctx.value.filter((feature) => feature.id !== selectedId),
       meta: { reason: 'delete', featureId: selectedId },
@@ -387,13 +460,15 @@ export const deleteSelected = (state: DrawState, ctx: ReduceContext): ReduceResu
 }
 
 export const deleteActiveVertex = (state: DrawState, ctx: ReduceContext): ReduceResult => {
+  // While a line is continued, the corner touched last is the one that was just drawn.
+  if (state.draft?.extend && state.draft.coordinates.length > 1) return undoDraftCorner(state)
   const ref = state.activeVertex
   const feature = ref && ctx.value.find((candidate) => candidate.id === ref.featureId)
   if (!ref || !feature) return { state }
   const geometry = removeVertex(feature.geometry, ref.ring, ref.index)
   if (!geometry) return { state }
   return {
-    state: { ...state, activeVertex: null, hover: null },
+    state: { ...state, activeVertex: null, hover: null, draft: draftAfterDelete(state) },
     commit: {
       features: updateFeature(ctx.value, feature.id, () => geometry),
       meta: { reason: 'edit', featureId: feature.id },
@@ -692,7 +767,8 @@ const finishFreehand = (state: DrawState, ctx: ReduceContext): ReduceResult => {
   const last = coordinates.at(-1)
   const loops =
     ctx.options.closeLines &&
-    coordinates.length >= 4 &&
+    canAddShape(ctx.value, ctx.options.limits, 'polygon') &&
+    canClose(coordinates.slice(0, -1)) &&
     first !== undefined &&
     last !== undefined &&
     distance(ctx.project(first), ctx.project(last)) <= ctx.options.tolerance.touch
@@ -865,12 +941,17 @@ export const pointerUp = (
 
 /** Drops a running gesture without committing, e.g. when a second finger touches the map. */
 export const cancelGesture = (state: DrawState): ReduceResult => {
-  if (!state.gesture) return { state }
+  const { gesture } = state
+  if (!gesture) return { state }
+  // The corner a press on a midpoint or edge inserted goes with the preview.
+  const insertedCorner = gesture.kind === 'vertex' && gesture.source !== 'vertex'
   return {
     state: {
       ...state,
       gesture: null,
       preview: null,
+      snap: null,
+      activeVertex: insertedCorner ? null : state.activeVertex,
       draft: state.draft?.type === 'freehand' ? null : state.draft,
     },
   }
@@ -925,7 +1006,16 @@ export const keyDown = (state: DrawState, key: string, ctx: ReduceContext): KeyR
     }
     case 'Backspace':
     case 'Delete': {
-      if (state.draft) return { ...undoDraftCorner(state), handled: true }
+      if (state.draft) {
+        // A click on the end of a line starts to continue it. As long as no corner was added,
+        // Delete still means the corner that was clicked.
+        const { extend, coordinates, undone } = state.draft
+        if (key === 'Delete' && extend && coordinates.length === 1 && !undone?.length) {
+          const result = deleteActiveVertex(state, ctx)
+          if (result.commit) return { ...result, handled: true }
+        }
+        return { ...undoDraftCorner(state), handled: true }
+      }
       const { activeVertex } = state
       if (activeVertex && ctx.value.some((feature) => feature.id === activeVertex.featureId)) {
         // A corner that cannot be removed must not delete the whole shape instead.

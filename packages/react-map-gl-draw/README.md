@@ -21,7 +21,7 @@ Part of the [`osm-editor-kit`](https://github.com/osm-editor-kit) family.
 bun add @osm-editor-kit/react-map-gl-draw
 ```
 
-Peer dependencies: `react` ≥ 19.2, `react-map-gl` ≥ 8, `maplibre-gl` ≥ 4.
+Peer dependencies: `react` and `react-dom` ≥ 19.2, `react-map-gl` ≥ 8, `maplibre-gl` ≥ 4.
 
 ## What it does
 
@@ -32,9 +32,7 @@ Peer dependencies: `react` ≥ 19.2, `react-map-gl` ≥ 8, `maplibre-gl` ≥ 4.
 - **No modes.** A press on a corner drags it, a press on a line inserts a corner and drags it,
   a click on empty map adds to the shape being drawn. There is no "edit mode" to switch into.
 - **No map plumbing.** Pointer gestures arrive through `<Map>` props. Nothing calls
-  `map.addLayer`, `map.on` or `useControl`, so style changes and Strict Mode need no handling.
-
-Mouse input is exercised on two drawing surfaces of [TILDA](https://tilda-geo.de).
+  `map.addLayer` or `useControl`, so style changes need no handling.
 
 ## Usage
 
@@ -98,8 +96,8 @@ The component that renders `<Map>` spreads `useAreaDraw().mapProps`; a child ren
 
 ### Using it next to your own map handlers
 
-`mapProps` contains `onMouseDown`, `onMouseMove`, `onMouseUp`, `onDblClick`, the four touch
-handlers, and `cursor` when drawing wants a specific one. It is empty while `enabled` is
+`mapProps` contains `onMouseDown`, `onMouseMove`, `onMouseUp`, `onMouseOut`, `onDblClick`,
+the four touch handlers, and `cursor` when drawing wants a specific one. It is empty while `enabled` is
 `false`. Put your own props first and merge the ones you also use:
 
 ```tsx
@@ -132,7 +130,7 @@ It decides what a press on empty map does. What is under the pointer comes first
 
 | Under the pointer                                                 | Result                                           |
 | ----------------------------------------------------------------- | ------------------------------------------------ |
-| First or last corner of the shape being drawn                     | Finish the shape                                 |
+| Last corner of the shape being drawn, or first of a polygon       | Finish the shape                                 |
 | Corner of the selected shape                                      | Drag the corner                                  |
 | Midpoint handle, or anywhere on the outline of the selected shape | Insert a corner; keep the button down to drag it |
 | Body of a shape                                                   | Select it; drag it where `moveBy` is `'body'`    |
@@ -145,12 +143,12 @@ Also:
 - Double click, Enter, or a click on the last corner finishes a line or polygon.
 - A click on the first or last corner of a selected line continues the line from there.
   Escape leaves the line as it was.
-- Escape cancels the shape being drawn, or a drag in progress.
-- Backspace removes the last corner while drawing.
+- Escape cancels the shape being drawn, or a drag in progress. Otherwise it returns to
+  `select`, then deselects.
 - Cmd/Ctrl+Z takes back the last corner while drawing, otherwise the last change (with
   `history`). Shift+Cmd/Ctrl+Z or Ctrl+Y brings it back.
-- Delete removes the corner touched last, or the selected shape. A double click on a corner
-  removes it too.
+- Backspace or Delete removes the last corner while drawing, otherwise the corner touched last
+  or the selected shape. A double click on a corner removes it too.
 - After a shape is finished the tool returns to `select` and the shape is selected. Set
   `keepTool` to stay in the tool, for example to place several points in a row.
 - With a shape tool armed, the body of an existing shape does not capture the press, so a new
@@ -301,7 +299,7 @@ The first click starts the shape without a toolbar button, and its handles alway
 | `tool`                                     | The tool in effect: the stored one, `emptyTool`, or `select` when the limits are reached.            |
 | `selectedId`                               | Id of the selected shape, or `null`.                                                                 |
 | `isDrawing`                                | A line or polygon is being drawn.                                                                    |
-| `hasActiveVertex`                          | A corner was touched last; `deleteActiveVertex()` would remove it.                                   |
+| `hasActiveVertex`                          | A corner was touched last. `deleteActiveVertex()` removes it if enough corners remain.               |
 | `canAdd(type)`                             | Whether the limits allow another `'point'`, `'line'` or `'polygon'` (`'freehand'` counts as a line). |
 | `canDeleteSelected`                        | A shape is selected and `limits.min` allows deleting it.                                             |
 | `setTool(tool)`, `select(id)`              | Change tool or selection.                                                                            |
@@ -320,13 +318,13 @@ finished, e.g. the length of a line.
 
 `useDrawFocus(draw)` returns the corner the user is placing or dragging right now as
 `{ position, point }`, or `null`. `position` is on the `precision` grid and snapped, so it is
-what would be stored; `point` is the pointer in pixels. It changes on every pointer move, so
+what would be stored; `point` is the pointer in pixels, or `null` on touch between taps. It changes on every pointer move, so
 read it in a small component.
 
 ## Loupe
 
 `<DrawLoupe>` is a magnifier for exact corners: a small second map that follows the corner
-being placed or dragged, with a crosshair on it. It shows while a tool is armed, while a
+being placed or dragged, with a crosshair on it. It shows while a tool other than `freehand` is armed, while a
 shape is drawn and while a corner is dragged. It docks in a corner of the map and changes to
 another one when the pointer comes near.
 
@@ -435,14 +433,15 @@ const value = featuresFromGeometry(field.value) // Multi* becomes one shape per 
 const onChange = (next: DrawFeature[]) => field.onChange(geometryFromFeatures(next))
 ```
 
-Give the parts stable ids across a save: `createId: () => \`part-${value.length}\``.
+Pass `limits: { singleType: true }`, because one geometry cannot hold a mix of types. Give the
+parts stable ids across a save: `createId: () => \`part-${value.length}\``.
 
 ## Helpers
 
 - `featuresFromGeometry(geometry, { createId? })`: one shape per part of any
   GeoJSON geometry.
 - `geometryFromFeatures(features)`: one geometry from shapes of one type (a single shape stays
-  simple, several become the `Multi*` type).
+  simple, several become the `Multi*` type). Shapes of another type than the first are dropped.
 - `shapeTypeOf(geometry)`: `'point'`, `'line'` or `'polygon'`.
 
 ## Not included

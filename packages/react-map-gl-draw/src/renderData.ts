@@ -1,4 +1,5 @@
 import type { Feature, FeatureCollection, Position } from 'geojson'
+import { draftGeometryOf } from './focus'
 import {
   interiorPointOf,
   midpointsOf,
@@ -37,19 +38,11 @@ const point = (coordinates: Position, properties: DrawRenderProperties) =>
 
 const draftFeatures = (draft: NonNullable<DrawState['draft']>, closeTarget: Position | null) => {
   const features: RenderFeature[] = []
-  const path = draft.cursor ? [...draft.coordinates, draft.cursor] : draft.coordinates
-  const first = path[0]
-
-  if (draft.type === 'polygon' && path.length >= 3 && first) {
+  const geometry = draftGeometryOf(draft)
+  if (geometry) {
     features.push({
       type: 'Feature',
-      geometry: { type: 'Polygon', coordinates: [[...path, first]] },
-      properties: { role: 'draft', shape: 'polygon' },
-    })
-  } else if (path.length >= 2) {
-    features.push({
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: path },
+      geometry,
       properties: { role: 'draft', shape: draft.type === 'polygon' ? 'polygon' : 'line' },
     })
   }

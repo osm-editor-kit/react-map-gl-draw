@@ -5,15 +5,17 @@ import { roundPosition } from './geometry'
 import { recordChange, redoStep, undoStep, type DrawHistory } from './history'
 import {
   cancelGesture,
+  catchUp,
   currentFeatures,
+  DOUBLE_TAP_MS,
   effectiveTool,
-  sameFeatures,
   pointerDown,
   pointerLeave,
   pointerMove,
   pointerUp,
   redoDraftCorner,
   replaceFeatures,
+  settleOn,
   undoDraftCorner,
   type ReduceContext,
   type ReduceResult,
@@ -32,8 +34,6 @@ import type {
 
 // How long a committed change is shown while the app's `value` has not caught up.
 const SETTLE_MS = 1000
-// Matches the reducer's double-tap window.
-const DOUBLE_TAP_MS = 350
 
 // Used where no map is at hand (toolbar, keyboard). Those reducers do not measure pixels.
 const noProject: Project = (position) => ({ x: position[0] ?? 0, y: position[1] ?? 0 })
@@ -42,9 +42,10 @@ const noProject: Project = (position) => ({ x: position[0] ?? 0, y: position[1] 
 type MapLike = {
   project: (lngLat: [number, number]) => { x: number; y: number }
   getCanvas: () => unknown
-  getStyle: () => {
-    layers: { id: string; type: string; source?: string; 'source-layer'?: string }[]
-  }
+  /** MapLibre answers `undefined` while the style loads, although its types do not say so. */
+  getStyle: () =>
+    | { layers: { id: string; type: string; source?: string; 'source-layer'?: string }[] }
+    | undefined
   queryRenderedFeatures: (
     box: [[number, number], [number, number]],
     options: { layers: string[]; filter?: FilterSpecification },
@@ -68,9 +69,8 @@ const snapPosition = (event: MapPointerEvent, snap: DrawSnap, project: Project) 
   const map = event.target
   // Every line layer the style draws from that source: one street is often several layers
   // (casing, fill, bridge), and all of them are places to snap to.
-  const layers = map
-    .getStyle()
-    .layers.filter(
+  const layers = (map.getStyle()?.layers ?? [])
+    .filter(
       (layer) =>
         layer.type === 'line' &&
         layer.source === snap.source &&
@@ -135,25 +135,24 @@ export const createDrawHandlers = (
     const stored = store.getState()
     // Once the app's value has moved on, the settling change is history. Dropping it here
     // keeps it from coming back when the value later returns to the old one (an undo).
-    const before =
-      stored.settling && !sameFeatures(stored.settling.base, appValue)
-        ? { ...stored, settling: null }
-        : stored
+    const settled = catchUp(stored.settling, appValue)
+    const before = settled === stored.settling ? stored : { ...stored, settling: settled }
     const value = currentFeatures(before, appValue)
     const result = reduce(before, { value, options, project })
     const next = result.commit
       ? {
           ...result.state,
-          settling: { base: appValue, features: result.commit.features },
+          settling: settleOn(before.settling, appValue, result.commit.features),
         }
       : result.state
     if (next !== stored) store.setState(next, true)
-    if (next.settling && next.settling !== stored.settling) {
-      const { settling } = next
+    if (result.commit) {
+      const { features } = result.commit
       // An app that never applies a change must not be shown that change forever.
       pointer.scheduleSettleEnd(() => {
         const state = store.getState()
-        if (state.settling === settling) store.setState({ ...state, settling: null }, true)
+        if (state.settling?.features === features)
+          store.setState({ ...state, settling: null }, true)
       }, SETTLE_MS)
     }
     if (result.commit) {
@@ -258,7 +257,7 @@ export const createDrawHandlers = (
     project: Project,
   ) => {
     const raw = {
-      point: { x: event.point.x, y: event.point.y },
+      point: pointOf(event),
       lngLat: [event.lngLat.lng, event.lngLat.lat],
       pointerType,
       time: Date.now(),

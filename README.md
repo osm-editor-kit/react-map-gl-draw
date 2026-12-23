@@ -36,7 +36,7 @@ bun run check    # build, type-check, lint and format with fixes, tests, package
 bun run build
 cd packages/react-map-gl-draw && bun pm pack --destination ../../.local
 # in the app:
-bun add @osm-editor-kit/react-map-gl-draw@file:/absolute/path/to/.local/osm-editor-kit-react-map-gl-draw-1.0.0.tgz
+bun add @osm-editor-kit/react-map-gl-draw@file:/absolute/path/to/.local/osm-editor-kit-react-map-gl-draw-<version>.tgz
 ```
 
 Bun caches a `file:` tarball by its path. After repacking, run `bun remove` and `bun add` again

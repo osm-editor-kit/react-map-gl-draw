@@ -197,6 +197,8 @@ export type DrawState = {
   /**
    * The last committed change, shown until the app's `value` reflects it. A URL or a query
    * cache updates a moment after `onChange`; without this the old shape would flash back.
+   * `bases` are the values the app may still pass through on the way: the one it had at the
+   * commit, then every change that was committed before it caught up.
    */
-  settling: { base: DrawFeature[]; features: DrawFeature[] } | null
+  settling: { bases: DrawFeature[][]; features: DrawFeature[] } | null
 }

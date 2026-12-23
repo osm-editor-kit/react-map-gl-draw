@@ -2,6 +2,7 @@ import type { Position } from 'geojson'
 import {
   distance,
   distanceToSegment,
+  interpolate,
   midpointsOf,
   pointInRing,
   ringsOf,
@@ -18,12 +19,6 @@ type HitTestInput = {
 }
 
 type Candidate = { ring: number; index: number; distance: number }
-
-const interpolate = (a: Position, b: Position, t: number) =>
-  [
-    (a[0] ?? 0) + ((b[0] ?? 0) - (a[0] ?? 0)) * t,
-    (a[1] ?? 0) + ((b[1] ?? 0) - (a[1] ?? 0)) * t,
-  ] satisfies Position
 
 const nearestEdge = (
   feature: DrawFeature,
@@ -148,8 +143,9 @@ const hitSelectedHandles = (
 }
 
 /**
- * What is under the pointer. Handles of the selected shape come first, then shapes from the
- * top (last in the list) down.
+ * What is under the pointer. Handles of the selected shape come first, then points and lines
+ * that lie on top of it, then its body, then the other shapes from the top (last in the list)
+ * down. A polygon on top does not cover the selected shape, so that one can still be dragged.
  */
 export const hitTest = ({ features, selectedId, point, project, tolerance }: HitTestInput) => {
   const selected = features.find((feature) => feature.id === selectedId)
@@ -157,6 +153,15 @@ export const hitTest = ({ features, selectedId, point, project, tolerance }: Hit
     const handle = hitSelectedHandles(selected, point, project, tolerance)
     if (handle) return handle
     if (hitsBody(selected, point, project, tolerance)) {
+      const above = features
+        .slice(features.indexOf(selected) + 1)
+        .findLast(
+          (feature) =>
+            feature.geometry.type !== 'Polygon' && hitsBody(feature, point, project, tolerance),
+        )
+      if (above && selected.geometry.type === 'Polygon') {
+        return { role: 'body', featureId: above.id } satisfies Hit
+      }
       return { role: 'body', featureId: selected.id } satisfies Hit
     }
   }
@@ -179,7 +184,8 @@ export const hitTestDraft = (
   let best: { index: number; distance: number } | null = null
   for (const [index, position] of draft.coordinates.entries()) {
     const d = distance(point, project(position))
-    if (d <= tolerance && (!best || d < best.distance)) best = { index, distance: d }
+    // On a tie the last corner wins: a click on it finishes the shape.
+    if (d <= tolerance && (!best || d <= best.distance)) best = { index, distance: d }
   }
   if (!best) return null
   const end =
