@@ -25,9 +25,6 @@ updates:
       security-dev-tools:
         applies-to: security-updates
         patterns:
-          - 'oxlint*'
-          - 'oxfmt*'
-          - 'vitest*'
           - '@playwright/*'
           - '@testing-library/*'
           - 'knip*'
@@ -41,9 +38,8 @@ updates:
         applies-to: version-updates
         group-by: dependency-name
         patterns:
-          - 'oxlint*'
-          - 'oxfmt*'
           - '@types/bun'
+          - 'bun-types'
           - '@changesets/*'
 
       app-dev-minor-patch:
@@ -58,10 +54,7 @@ updates:
           - 'husky'
           - 'jsdom'
           - 'knip'
-          - 'oxfmt'
-          - 'oxlint*'
           - 'sharp'
-          - 'vitest'
           - 'vite'
           - 'tsup'
           - '@types/*'

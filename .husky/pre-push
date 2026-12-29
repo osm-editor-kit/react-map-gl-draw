@@ -7,6 +7,6 @@ set -e
 unset GIT_DIR
 
 bun run check-pre-push
-bunx changeset status --since=origin/main
+bunx --bun changeset status --since=origin/main
 
 # Use `git push --no-verify` to skip (sparingly).

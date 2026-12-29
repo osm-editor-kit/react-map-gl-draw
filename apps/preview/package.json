@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "bun check --no-script && vite build",
     "preview": "vite preview",
-    "type-check": "tsc --noEmit"
+    "type-check": "bun check --no-script"
   },
   "dependencies": {
     "@osm-editor-kit/react-map-gl-draw": "workspace:*",

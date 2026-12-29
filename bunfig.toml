@@ -1,11 +1,60 @@
-# FMC tech-stack defaults — @see ../../FMC/skills/skills/tech-stack/references/bun-install.md
+# Format (`bun run format`), lint (`bun run lint`), type check (`bun run type-check`) and test
+# (`bun run test-run`) are Bun's own.
+# @see https://bun.com/docs/format
+[fmt]
+# Keeps union types with one member per line. The default flavor joins them when they fit on one line.
+flavor = "oxfmt"
+printWidth = 100
+semi = false
+singleQuote = true
+sortPackageJson = true
+sortImports = { newlinesBetween = false }
+ignorePatterns = [
+  "**/routeTree.gen.ts",
+  "**/src/data/**",
+  ".changeset/README.md",
+  "scripts/release.ts",
+]
 
-# Supply-chain cooldown — only install versions published at least N seconds ago.
+# Supply-chain cooldown: only install versions published at least N seconds ago.
+# Bun's types and TypeScript are exempt, so they can follow a new Bun version right away.
 # @see https://bun.com/docs/runtime/bunfig#install-minimumreleaseage
 [install]
-minimumReleaseAge = 432000 # 5 days (5 × 24 × 60 × 60 seconds)
-minimumReleaseAgeExcludes = [
-  "typescript",
-  "@typescript/typescript-darwin-arm64",
-  "@typescript/typescript-linux-x64",
+minimumReleaseAge = 432000 # 5 days
+minimumReleaseAgeExcludes = ["@types/bun", "bun-types", "typescript", "@typescript/typescript-*"]
+# Global virtual store: install once, link everywhere (requires isolated linker).
+# Reinstall after changing these two: rm -rf node_modules && bun install
+# @see https://bun.com/docs/pm/global-store
+linker = "isolated"
+globalStore = true
+
+# Runs tools with a Node shebang (Vite, tsc, attw) on Bun in every `bun run <script>`.
+# `bunx` ignores this setting and needs the flag: `bunx --bun changeset`.
+# @see https://bun.com/docs/runtime/bunfig
+[run]
+bun = true
+
+# `bun lint --doctor` shows which rules run.
+# @see https://bun.com/docs/lint
+[lint]
+ignorePatterns = ["**/routeTree.gen.ts"]
+
+# Bun's defaults leave out the React Compiler rules (`react-hooks/purity`, …), which are in this category
+[lint.categories]
+correctness = "warn"
+
+[lint.rules]
+"typescript/switch-exhaustiveness-check" = "error"
+"react/unsupported-syntax" = "error"
+"no-console" = "off"
+# On in Bun's defaults, but not part of our rules
+"jsx-a11y/*" = "off"
+# Allow bare `_` (the default ignores `_foo` but not `_`)
+"no-unused-vars" = [
+  "warn",
+  { argsIgnorePattern = "^_", varsIgnorePattern = "^_", destructuredArrayIgnorePattern = "^_", caughtErrorsIgnorePattern = "^_" },
 ]
+
+[[lint.overrides]]
+files = ["**/*.test.ts", "**/*.test.tsx"]
+rules = { "typescript/no-non-null-assertion" = "off", "react/rules-of-hooks" = "off" }

@@ -39,9 +39,8 @@
   },
   "scripts": {
     "build": "tsup",
-    "type-check": "tsc --noEmit",
-    "test-run": "vitest run",
-    "test:watch": "vitest",
+    "type-check": "bun check --no-script",
+    "test:watch": "bun test --isolate --watch",
     "check-exports": "publint && attw --pack . --profile esm-only",
     "prepublishOnly": "bun run build"
   },
@@ -58,8 +57,7 @@
     "react": "^19.2.0",
     "react-map-gl": "^8.1.1",
     "tsup": "^8.5.1",
-    "typescript": "^5.7.2",
-    "vitest": "^4.1.10"
+    "typescript": "^5.7.2"
   },
   "peerDependencies": {
     "maplibre-gl": ">=4",
