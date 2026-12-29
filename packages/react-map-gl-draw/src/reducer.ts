@@ -8,10 +8,10 @@ import {
   roundGeometry,
   roundPosition,
   samePosition,
+  shapeTypeOf,
   simplifyIndexes,
   translateGeometry,
   updateFeature,
-  shapeTypeOf,
 } from './geometry'
 import { sameGeometries } from './history'
 import { hitTest, hitTestDraft } from './hitTest'
@@ -24,6 +24,7 @@ import type {
   DrawLimits,
   DrawMoveBy,
   DrawOptions,
+  DrawShapeType,
   DrawState,
   DrawTool,
   Hit,
@@ -31,7 +32,6 @@ import type {
   Project,
   ScreenPoint,
   VertexRef,
-  DrawShapeType,
 } from './types'
 
 export type ResolvedOptions = {

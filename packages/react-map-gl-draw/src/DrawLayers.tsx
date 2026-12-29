@@ -1,12 +1,12 @@
 import { useHotkey } from '@tanstack/react-hotkeys'
-import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import {
   Layer,
+  type LayerProps,
   Marker,
+  type MarkerDragEvent,
   Source,
   useMap,
-  type LayerProps,
-  type MarkerDragEvent,
 } from 'react-map-gl/maplibre'
 import { useStore } from 'zustand'
 import {
@@ -20,7 +20,7 @@ import {
   pointerUp,
 } from './reducer'
 import { buildRenderData, moveHandleAnchor } from './renderData'
-import { resolveSlotStyle, slotFilters, slotOrder, slotTypes, type DrawStyles } from './styles'
+import { type DrawStyles, resolveSlotStyle, slotFilters, slotOrder, slotTypes } from './styles'
 import type { DrawInstance } from './useDraw'
 
 type Props = {

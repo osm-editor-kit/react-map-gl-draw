@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Layer, Map, Source, type MapProps, type MapRef } from 'react-map-gl/maplibre'
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { Layer, Map, type MapProps, type MapRef, Source } from 'react-map-gl/maplibre'
 import { useStore } from 'zustand'
 import {
   draftGeometryOf,
-  loupeOrigin,
-  pickLoupeCorner,
   type LoupeCorner,
   type LoupeInset,
+  loupeOrigin,
+  pickLoupeCorner,
 } from './focus'
-import { useDrawFocus, useDrawPreview, type DrawInstance } from './useDraw'
+import { type DrawInstance, useDrawFocus, useDrawPreview } from './useDraw'
 
 type Props = {
   draw: DrawInstance

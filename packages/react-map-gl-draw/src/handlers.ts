@@ -2,7 +2,7 @@ import type { Geometry } from 'geojson'
 import type { FilterSpecification } from 'maplibre-gl'
 import type { DrawController } from './controller'
 import { roundPosition } from './geometry'
-import { recordChange, redoStep, undoStep, type DrawHistory } from './history'
+import { type DrawHistory, recordChange, redoStep, undoStep } from './history'
 import {
   cancelGesture,
   catchUp,
@@ -14,12 +14,12 @@ import {
   pointerMove,
   pointerUp,
   redoDraftCorner,
-  replaceFeatures,
-  settleOn,
-  undoDraftCorner,
   type ReduceContext,
   type ReduceResult,
+  replaceFeatures,
   type ResolvedOptions,
+  settleOn,
+  undoDraftCorner,
 } from './reducer'
 import { snapToLines } from './snap'
 import type {

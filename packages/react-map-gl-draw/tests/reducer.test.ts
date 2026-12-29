@@ -14,10 +14,10 @@ import {
   pointerLeave,
   pointerMove,
   pointerUp,
+  type ReduceResult,
   replaceFeatures,
   resolveOptions,
   setTool,
-  type ReduceResult,
 } from '../src/reducer'
 import type {
   DrawChangeMeta,

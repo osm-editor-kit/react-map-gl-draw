@@ -1,9 +1,9 @@
 import {
   createDrawController,
+  type DrawFeature,
   DrawLayers,
   shapeTypeOf,
   useDraw,
-  type DrawFeature,
 } from '@osm-editor-kit/react-map-gl-draw'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'

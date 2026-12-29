@@ -39,9 +39,9 @@ Peer dependencies: `react` and `react-dom` ≥ 19.2, `react-map-gl` ≥ 8, `mapl
 ```tsx
 import {
   createDrawController,
+  type DrawFeature,
   DrawLayers,
   useDraw,
-  type DrawFeature,
 } from '@osm-editor-kit/react-map-gl-draw'
 import { useState } from 'react'
 import { Map } from 'react-map-gl/maplibre'
